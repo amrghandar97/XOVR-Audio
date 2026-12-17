@@ -1,0 +1,26 @@
+name: Build XOVR Audio VST3 (Windows ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-windows-arm64:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (ARM64)
+        run: cmake -B build -G "Visual Studio 17 2022" -A ARM64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build VST3 Plugin
+        run: cmake --build build --config Release --target XOVRAudio_VST3 --parallel
+
+      - name: Upload XOVR Audio VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XOVR-Audio-VST3-Windows-ARM64
+          path: build/XOVRAudio_artefacts/Release/VST3/XOVR Audio.vst3
