@@ -5,7 +5,6 @@ project(XOVRAudio VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Fetch JUCE automatically (lightweight: shallow clone, no extras)
 include(FetchContent)
 FetchContent_Declare(
     JUCE
@@ -34,10 +33,10 @@ juce_generate_juce_header(XOVRAudio)
 
 target_sources(XOVRAudio
     PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginProcessor.h
-        Source/PluginEditor.cpp
-        Source/PluginEditor.h
+        PluginProcessor.cpp
+        PluginProcessor.h
+        PluginEditor.cpp
+        PluginEditor.h
 )
 
 target_compile_definitions(XOVRAudio
@@ -49,7 +48,6 @@ target_compile_definitions(XOVRAudio
         JUCE_REPORT_APP_USAGE=0
 )
 
-# Link only the minimum required JUCE modules for low RAM & small binary
 target_link_libraries(XOVRAudio
     PRIVATE
         juce::juce_audio_utils
