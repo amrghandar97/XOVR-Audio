@@ -1,149 +1,170 @@
 #include "PluginEditor.h"
+#include "../Shared/XOVRTheme.h"
+#include "../Shared/XOVRWaveformView.h"
 
-XOVRAudioProcessorEditor::XOVRAudioProcessorEditor(XOVRAudioProcessor& p)
-    : AudioProcessorEditor(&p), processorRef(p)
+class BackVerbBody : public juce::Component, private juce::Timer
 {
-    setLookAndFeel(&lnf);
-    setSize(760, 392);
-    setResizable(false, false);
-
-    // Row 1: TONE & FILTERS (6 knobs)
-    initKnob(0, XOVRAudioProcessor::ID_HPF,       "HPF",        " Hz", false, 20.0);
-    initKnob(1, XOVRAudioProcessor::ID_LOW,       "LOW SHELF",  " dB", true,  0.0);
-    initKnob(2, XOVRAudioProcessor::ID_MID,       "MID BELL",   " dB", true,  0.0);
-    initKnob(3, XOVRAudioProcessor::ID_MID_Q,     "MID Q",      "",    false, 1.0);
-    initKnob(4, XOVRAudioProcessor::ID_HIGH,      "HIGH SHELF", " dB", true,  0.0);
-    initKnob(5, XOVRAudioProcessor::ID_LPF,       "LPF",        " Hz", false, 20000.0);
-
-    // Row 2: CROSSOVER & DYNAMICS (6 knobs)
-    initKnob(6,  XOVRAudioProcessor::ID_XOVR_FREQ, "XOVR FREQ",  " Hz", false, 800.0);
-    initKnob(7,  XOVRAudioProcessor::ID_XOVR_BAL,  "LO/HI BAL",  " dB", true,  0.0);
-    initKnob(8,  XOVRAudioProcessor::ID_COMP,      "COMP",       " %",  false, 0.0);
-    initKnob(9,  XOVRAudioProcessor::ID_DRIVE,     "DRIVE",      " %",  false, 0.0);
-    initKnob(10, XOVRAudioProcessor::ID_WIDTH,     "WIDTH",      " %",  true,  100.0);
-    initKnob(11, XOVRAudioProcessor::ID_OUTPUT,    "OUTPUT",     " dB", true,  0.0);
-
-    // Top controls
-    btnBypass.setComponentID("bypass");
-    addAndMakeVisible(btnBypass);
-    attachBypass = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        processorRef.apvts, XOVRAudioProcessor::ID_BYPASS, btnBypass);
-
-    btnLimit.setComponentID("limit");
-    addAndMakeVisible(btnLimit);
-    attachLimit = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-        processorRef.apvts, XOVRAudioProcessor::ID_LIMIT, btnLimit);
-
-    btnReset.onClick = [this] { processorRef.setCurrentProgram(0); presetBox.setSelectedId(1, juce::dontSendNotification); };
-    addAndMakeVisible(btnReset);
-
-    for (int i = 0; i < processorRef.getNumPrograms(); ++i)
-        presetBox.addItem(processorRef.getProgramName(i), i + 1);
-    presetBox.setSelectedId(processorRef.getCurrentProgram() + 1, juce::dontSendNotification);
-    presetBox.setColour(juce::ComboBox::backgroundColourId, XovrLookAndFeel::kPanelAlt);
-    presetBox.setColour(juce::ComboBox::outlineColourId, XovrLookAndFeel::kBorder);
-    presetBox.setColour(juce::ComboBox::textColourId, XovrLookAndFeel::kSilver);
-    presetBox.setColour(juce::ComboBox::arrowColourId, XovrLookAndFeel::kRed);
-    presetBox.onChange = [this]
+public:
+    explicit BackVerbBody (XOVRBackVerbProcessor& p)
+        : proc (p), waveView (proc.capture, XOVRTheme::accentPurple)
     {
-        const int idx = presetBox.getSelectedId() - 1;
-        if (idx >= 0) processorRef.setCurrentProgram(idx);
-    };
-    addAndMakeVisible(presetBox);
-}
+        auto setupKnob = [this] (juce::Slider& s, const juce::String& label) {
+            s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 18);
+            s.setName (label);
+            addAndMakeVisible (s);
+        };
 
-XOVRAudioProcessorEditor::~XOVRAudioProcessorEditor()
-{
-    setLookAndFeel(nullptr);
-}
+        sourceBox.addItemList ({ "VOCAL", "INSTRUMENT" }, 1);
+        lengthBox.addItemList ({ "1/2 BAR", "1 BAR", "2 BARS" }, 1);
+        sourceAtt = std::make_unique<ComboAtt> (proc.apvts, "source", sourceBox);
+        lengthAtt = std::make_unique<ComboAtt> (proc.apvts, "length", lengthBox);
+        addAndMakeVisible (sourceBox);
+        addAndMakeVisible (lengthBox);
 
-void XOVRAudioProcessorEditor::initKnob(int idx, const char* paramId, const char* labelText,
-                                        const char* suffix, bool bipolar, double defVal)
-{
-    auto& k = knobs[idx];
-    k.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    k.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 16);
-    k.slider.setColour(juce::Slider::textBoxTextColourId, XovrLookAndFeel::kSilver);
-    k.slider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    k.slider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    k.slider.setTextValueSuffix(suffix);
-    k.slider.setDoubleClickReturnValue(true, defVal);
-    k.slider.getProperties().set("bipolar", bipolar);
-    addAndMakeVisible(k.slider);
+        setupKnob (sizeKnob,  "SIZE");
+        setupKnob (toneKnob,  "TONE");
+        setupKnob (widthKnob, "WIDTH");
+        setupKnob (tremKnob,  "TREMOLO");
+        setupKnob (outKnob,   "OUTPUT");
 
-    k.title.setText(labelText, juce::dontSendNotification);
-    k.title.setJustificationType(juce::Justification::centred);
-    k.title.setColour(juce::Label::textColourId, XovrLookAndFeel::kSilverM);
-    k.title.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    addAndMakeVisible(k.title);
+        sizeAtt  = std::make_unique<SliderAtt> (proc.apvts, "size", sizeKnob);
+        toneAtt  = std::make_unique<SliderAtt> (proc.apvts, "tone", toneKnob);
+        widthAtt = std::make_unique<SliderAtt> (proc.apvts, "width", widthKnob);
+        tremAtt  = std::make_unique<SliderAtt> (proc.apvts, "tremolo", tremKnob);
+        outAtt   = std::make_unique<SliderAtt> (proc.apvts, "output", outKnob);
 
-    k.attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        processorRef.apvts, paramId, k.slider);
-}
+        lowCutBtn.setButtonText ("LOW CUT");
+        lowCutAtt = std::make_unique<BtnAtt> (proc.apvts, "lowcut", lowCutBtn);
+        addAndMakeVisible (lowCutBtn);
 
-void XOVRAudioProcessorEditor::paint(juce::Graphics& g)
-{
-    g.fillAll(XovrLookAndFeel::kBg);
+        captureBtn.onClick = [this] { proc.triggerCaptureToggle(); repaint(); };
+        playBtn.onClick    = [this] { proc.startPlayRaw(); };
+        previewBtn.onClick = [this] { proc.startPreviewWet(); };
+        dragBtn.onClick    = [this] { exportAndDrag(); };
 
-    // Header bar
-    g.setColour(XovrLookAndFeel::kPanel);
-    g.fillRect(0, 0, getWidth(), 48);
-    g.setColour(XovrLookAndFeel::kRed);
-    g.fillRect(0, 0, 5, 48);
-    g.setColour(XovrLookAndFeel::kBorder);
-    g.drawLine(0.0f, 48.0f, static_cast<float>(getWidth()), 48.0f, 1.0f);
+        addAndMakeVisible (captureBtn);
+        addAndMakeVisible (playBtn);
+        addAndMakeVisible (previewBtn);
+        addAndMakeVisible (dragBtn);
+        addAndMakeVisible (waveView);
 
-    // Brand text
-    g.setColour(XovrLookAndFeel::kSilver);
-    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
-    g.drawText("XOVR", 16, 10, 68, 28, juce::Justification::centredLeft, false);
-
-    g.setColour(XovrLookAndFeel::kRed);
-    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-    g.drawText("AUDIO", 82, 13, 60, 24, juce::Justification::centredLeft, false);
-
-    g.setColour(XovrLookAndFeel::kSilverD);
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText("VST3  •  ARM64 LITE", 142, 15, 130, 20, juce::Justification::centredLeft, false);
-
-    // Row 1 panel
-    g.setColour(XovrLookAndFeel::kPanel);
-    g.fillRect(14, 60, 732, 152);
-    g.setColour(XovrLookAndFeel::kBorder);
-    g.drawRect(14, 60, 732, 152, 1);
-    g.setColour(XovrLookAndFeel::kSilverD);
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText("TONE & FILTERS", 24, 66, 200, 14, juce::Justification::centredLeft, false);
-
-    // Row 2 panel
-    g.setColour(XovrLookAndFeel::kPanel);
-    g.fillRect(14, 224, 732, 152);
-    g.setColour(XovrLookAndFeel::kBorder);
-    g.drawRect(14, 224, 732, 152, 1);
-    g.setColour(XovrLookAndFeel::kSilverD);
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText("CROSSOVER & DYNAMICS", 24, 230, 240, 14, juce::Justification::centredLeft, false);
-}
-
-void XOVRAudioProcessorEditor::resized()
-{
-    presetBox.setBounds(430, 12, 92, 24);
-    btnBypass.setBounds(530, 12, 68, 24);
-    btnLimit.setBounds(606, 12, 64, 24);
-    btnReset.setBounds(678, 12, 68, 24);
-
-    constexpr int cols = 6;
-    constexpr int cellW = 118;
-    constexpr int startX = 26;
-
-    for (int i = 0; i < kNumKnobs; ++i)
-    {
-        const int row = i / cols;
-        const int col = i % cols;
-        const int x = startX + col * cellW;
-        const int y = (row == 0 ? 84 : 248);
-
-        knobs[i].title.setBounds(x, y, cellW - 8, 16);
-        knobs[i].slider.setBounds(x + 8, y + 16, cellW - 24, 102);
+        startTimerHz (24);
     }
+
+    void timerCallback() override
+    {
+        waveView.repaint();
+        repaint (460, 20, 200, 40);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (XOVRTheme::bgDark);
+        g.setColour (XOVRTheme::panelPurple);
+        g.fillRoundedRectangle (12.0f, 12.0f, getWidth() - 24.0f, getHeight() - 24.0f, 16.0f);
+
+        g.setColour (XOVRTheme::accentPurple);
+        g.setFont (juce::Font (juce::FontOptions (22.0f).withStyle ("Bold")));
+        g.drawText ("BACKVERB", 28, 20, 240, 28, juce::Justification::left);
+
+        g.setColour (XOVRTheme::textMuted);
+        g.setFont (juce::Font (juce::FontOptions (10.5f)));
+        g.drawText ("REVERSE REVERB. FASTER", 28, 46, 240, 16, juce::Justification::left);
+
+        // BPM / TIME SIG
+        const int bpmVal = static_cast<int> (std::round (proc.capture.detectedBpm.load()));
+        g.setColour (XOVRTheme::cardPurple);
+        g.fillRoundedRectangle (490.0f, 22.0f, 70.0f, 32.0f, 6.0f);
+        g.fillRoundedRectangle (568.0f, 22.0f, 54.0f, 32.0f, 6.0f);
+        g.setColour (XOVRTheme::textLight);
+        g.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
+        g.drawText (juce::String (bpmVal) + " BPM", 490, 22, 70, 32, juce::Justification::centred);
+        g.drawText ("4/4", 568, 22, 54, 32, juce::Justification::centred);
+
+        const juce::Slider* knobs[] { &sizeKnob, &toneKnob, &widthKnob, &tremKnob, &outKnob };
+        g.setColour (XOVRTheme::textLight.withAlpha (0.85f));
+        g.setFont (juce::Font (juce::FontOptions (11.0f).withStyle ("Bold")));
+        for (auto* k : knobs)
+        {
+            auto b = k->getBounds();
+            g.drawText (k->getName(), b.getX(), b.getY() - 18, b.getWidth(), 16, juce::Justification::centred);
+        }
+        g.drawText ("LENGTH", lengthBox.getX(), lengthBox.getY() - 18, lengthBox.getWidth(), 16, juce::Justification::centred);
+    }
+
+    void resized() override
+    {
+        sourceBox.setBounds (28, 72, 160, 26);
+        waveView.setBounds  (28, 108, getWidth() - 56, 122);
+
+        const int btnY = 242;
+        const int btnW = (getWidth() - 56 - 30) / 4;
+        captureBtn.setBounds (28, btnY, btnW, 34);
+        playBtn.setBounds    (28 + (btnW + 10), btnY, btnW, 34);
+        previewBtn.setBounds (28 + (btnW + 10) * 2, btnY, btnW, 34);
+        dragBtn.setBounds    (28 + (btnW + 10) * 3, btnY, btnW, 34);
+
+        const int rowY = 308;
+        lengthBox.setBounds (28,  rowY + 18, 92, 30);
+        sizeKnob.setBounds  (132, rowY, 90, 92);
+        toneKnob.setBounds  (230, rowY, 90, 92);
+        widthKnob.setBounds (328, rowY, 90, 92);
+        tremKnob.setBounds  (426, rowY, 90, 92);
+        lowCutBtn.setBounds (526, rowY + 18, 94, 30);
+
+        outKnob.setBounds ((getWidth() - 96) / 2, 412, 96, 94);
+    }
+
+private:
+    XOVRBackVerbProcessor& proc;
+    XOVRWaveformView waveView;
+    juce::ComboBox sourceBox, lengthBox;
+    juce::TextButton captureBtn { "CAPTURE" }, playBtn { "PLAY" }, previewBtn { "PREVIEW" }, dragBtn { "DRAG TO DAW" };
+    juce::ToggleButton lowCutBtn;
+    juce::Slider sizeKnob, toneKnob, widthKnob, tremKnob, outKnob;
+    using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ComboAtt  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using BtnAtt    = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    std::unique_ptr<SliderAtt> sizeAtt, toneAtt, widthAtt, tremAtt, outAtt;
+    std::unique_ptr<ComboAtt> sourceAtt, lengthAtt;
+    std::unique_ptr<BtnAtt> lowCutAtt;
+
+    void exportAndDrag()
+    {
+        if (! proc.capture.hasCapture.load()) return;
+        proc.renderReverseReverb();
+
+        auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                        .getChildFile ("BACKVERB_Export.wav");
+        file.deleteFile();
+
+        if (auto stream = std::unique_ptr<juce::FileOutputStream> (file.createOutputStream()))
+        {
+            juce::WavAudioFormat wav;
+            if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (
+                    wav.createWriterFor (stream.get(), proc.getSampleRate(), 2, 24, {}, 0)))
+            {
+                stream.release();
+                writer->writeFromAudioSampleBuffer (proc.capture.wetBuffer, 0,
+                                                    proc.capture.wetBuffer.getNumSamples());
+            }
+        }
+        performExternalDragDropOfFiles ({ file.getFullPathName() }, false);
+    }
+};
+
+XOVRBackVerbEditor::XOVRBackVerbEditor (XOVRBackVerbProcessor& p) : AudioProcessorEditor (&p)
+{
+    setSize (650, 520);
+    auto* body = new BackVerbBody (p);
+    body->setBounds (getLocalBounds());
+    addAndMakeVisible (body);
+}
+
+void XOVRBackVerbEditor::paint (juce::Graphics& g) { g.fillAll (XOVRTheme::bgDark); }
+void XOVRBackVerbEditor::resized()
+{
+    if (getNumChildComponents() > 0)
+        getChildComponent (0)->setBounds (getLocalBounds());
 }

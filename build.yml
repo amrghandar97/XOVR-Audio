@@ -1,0 +1,26 @@
+name: Build VST3
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload VST3 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: XOVR-VST3-Plugins-v2
+          path: |
+            build/**/*BACKVERB*.vst3
+            build/**/*STUTTERVOX*.vst3
